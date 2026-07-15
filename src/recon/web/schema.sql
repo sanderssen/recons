@@ -43,3 +43,6 @@ CREATE TABLE IF NOT EXISTS transactions (
 CREATE INDEX IF NOT EXISTS ix_tx_unconfirmed ON transactions(category_id, confidence);
 -- Monthly pivot groups confirmed rows by date.
 CREATE INDEX IF NOT EXISTS ix_tx_confirmed ON transactions(category_id, date);
+-- Transactions page filters by account and date range.
+CREATE INDEX IF NOT EXISTS ix_tx_account_date ON transactions(account, date);
+CREATE INDEX IF NOT EXISTS ix_tx_date ON transactions(date);

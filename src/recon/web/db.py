@@ -138,6 +138,53 @@ def queue_count() -> int:
     return query_one("SELECT COUNT(*) AS n FROM transactions WHERE category_id IS NULL")["n"]
 
 
+# --- transactions search (Transactions page + monthly drill-down) ----------
+def _search_where(f: dict) -> tuple[str, list]:
+    """Build a parameterised WHERE clause from filter dict. Empty/absent keys are
+    ignored. Keys: q, account, category_id, date_from, date_to, status, source."""
+    clauses: list[str] = []
+    params: list = []
+    if f.get("q"):
+        clauses.append("(t.raw_description LIKE ? OR t.clean_description LIKE ?)")
+        params += [f"%{f['q']}%", f"%{f['q']}%"]
+    if f.get("account"):
+        clauses.append("t.account = ?"); params.append(f["account"])
+    if f.get("category_id"):
+        clauses.append("t.category_id = ?"); params.append(int(f["category_id"]))
+    if f.get("date_from"):
+        clauses.append("t.date >= ?"); params.append(f["date_from"])
+    if f.get("date_to"):
+        clauses.append("t.date <= ?"); params.append(f["date_to"])
+    if f.get("source"):
+        clauses.append("t.suggestion_source = ?"); params.append(f["source"])
+    status = f.get("status")
+    if status == "pending":
+        clauses.append("t.category_id IS NULL")
+    elif status == "confirmed":
+        clauses.append("t.category_id IS NOT NULL")
+    where = ("WHERE " + " AND ".join(clauses)) if clauses else ""
+    return where, params
+
+
+def search_transactions(f: dict, limit: int = 100, offset: int = 0) -> list[sqlite3.Row]:
+    where, params = _search_where(f)
+    return query(
+        f"""SELECT t.*, cs.name AS suggested_name, cc.name AS confirmed_name
+            FROM transactions t
+            LEFT JOIN categories cs ON cs.id = t.suggested_category_id
+            LEFT JOIN categories cc ON cc.id = t.category_id
+            {where}
+            ORDER BY t.date DESC, t.id DESC
+            LIMIT ? OFFSET ?""",
+        params + [limit, offset],
+    )
+
+
+def count_transactions(f: dict) -> int:
+    where, params = _search_where(f)
+    return query_one(f"SELECT COUNT(*) AS n FROM transactions t {where}", params)["n"]
+
+
 def monthly_pivot() -> tuple[list[str], list[dict]]:
     """Category × month spend of confirmed transactions.
 

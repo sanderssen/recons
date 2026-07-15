@@ -1,0 +1,88 @@
+{% extends "base.html" %}
+{% block title %}Transactions · Recon{% endblock %}
+{% block content %}
+<h1>Transactions
+  <span class="muted" style="font-size:.95rem; font-weight:400;">{{ "{:,}".format(total) }} match</span>
+</h1>
+
+<form method="get" action="/transactions" class="card"
+      style="display:flex; flex-wrap:wrap; gap:.6rem; align-items:end; margin-bottom:1rem;">
+  <div><label class="muted" style="font-size:.75rem;">Search</label><br>
+    <input type="text" name="q" value="{{ filters.q }}" placeholder="description…" style="min-width:200px;"></div>
+  <div><label class="muted" style="font-size:.75rem;">Account</label><br>
+    <select name="account"><option value="">any</option>
+      {% for a in accounts %}<option value="{{ a }}" {% if a==filters.account %}selected{% endif %}>{{ a }}</option>{% endfor %}
+    </select></div>
+  <div><label class="muted" style="font-size:.75rem;">Category</label><br>
+    <select name="category_id"><option value="">any</option>
+      {% for c in categories %}<option value="{{ c['id'] }}" {% if filters.category_id and c['id']==filters.category_id|int %}selected{% endif %}>{{ c['id'] }} — {{ c['name'] }}</option>{% endfor %}
+    </select></div>
+  <div><label class="muted" style="font-size:.75rem;">Status</label><br>
+    <select name="status">
+      {% for s in ["all","pending","confirmed"] %}<option value="{{ s }}" {% if s==filters.status %}selected{% endif %}>{{ s }}</option>{% endfor %}
+    </select></div>
+  <div><label class="muted" style="font-size:.75rem;">From</label><br>
+    <input type="date" name="date_from" value="{{ filters.date_from }}"></div>
+  <div><label class="muted" style="font-size:.75rem;">To</label><br>
+    <input type="date" name="date_to" value="{{ filters.date_to }}"></div>
+  <button class="primary" type="submit">Filter</button>
+  <a class="btn" href="/transactions">Clear</a>
+</form>
+
+{% if not rows %}
+  <div class="card"><p class="muted">No transactions match these filters.</p></div>
+{% else %}
+<table>
+  <thead>
+    <tr><th>Date</th><th>Acct</th><th>Description</th><th class="num">Amount</th>
+        <th>Status</th><th>Category</th></tr>
+  </thead>
+  <tbody>
+  {% for r in rows %}
+    <tr>
+      <td class="muted">{{ r["date"] }}</td>
+      <td>{{ r["account"] }}</td>
+      <td>{{ r["raw_description"] }}</td>
+      <td class="num">{{ "%.2f"|format(r["amount"] or 0) }}</td>
+      <td>
+        {% if r["category_id"] is not none %}
+          <span class="pill seed">confirmed</span>
+        {% else %}
+          <span class="pill {{ r['suggestion_source'] or 'gate2' }}">{{ r["suggestion_source"] or "—" }}</span>
+        {% endif %}
+      </td>
+      <td>
+        <form method="post" action="/confirm/{{ r['id'] }}"
+              style="display:flex; gap:.4rem; align-items:center;">
+          <input type="hidden" name="next" value="/transactions?{{ qs }}&page={{ page }}">
+          {% set current = r['category_id'] if r['category_id'] is not none else r['suggested_category_id'] %}
+          <select name="category_id" required>
+            {% for c in categories %}
+              <option value="{{ c['id'] }}" {% if c['id']==current %}selected{% endif %}>
+                {{ c['id'] }} — {{ c['name'] }}{% if c['id'] in discretionary %} ◆{% endif %}
+              </option>
+            {% endfor %}
+          </select>
+          <button type="submit">{% if r['category_id'] is not none %}Save{% else %}Confirm{% endif %}</button>
+        </form>
+      </td>
+    </tr>
+  {% endfor %}
+  </tbody>
+</table>
+
+<div style="display:flex; gap:1rem; margin-top:1rem; align-items:center;">
+  {% if page > 0 %}<a class="btn" href="/transactions?{{ qs }}&page={{ page - 1 }}">← Prev</a>{% endif %}
+  {% if rows|length == per_page %}<a class="btn" href="/transactions?{{ qs }}&page={{ page + 1 }}">Next →</a>{% endif %}
+  <span class="muted" style="font-size:.82rem;">page {{ page + 1 }} · showing {{ rows|length }} of {{ "{:,}".format(total) }}</span>
+</div>
+{% endif %}
+
+<form method="post" action="/admin/rebuild-memory" style="margin-top:1.5rem;">
+  <input type="hidden" name="next" value="/transactions?{{ qs }}&page={{ page }}">
+  <button type="submit" title="Recompute Gate 1 memory from confirmed rows (propagates corrections)">
+    ↻ Rebuild Gate 1 memory
+  </button>
+  <span class="muted" style="font-size:.8rem;">Run after correcting confirmed categories.</span>
+</form>
+{% endblock %}

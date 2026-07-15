@@ -9,16 +9,21 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from urllib.parse import urlencode
+
 from fastapi import FastAPI, Form, Request, UploadFile
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
+from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
 from recon.web import auth, config, db
 from recon.web.ingest import ingest
 from recon.web.service import Suggester
 
-templates = Jinja2Templates(directory=str(Path(__file__).parent / "templates"))
+_here = Path(__file__).parent
+templates = Jinja2Templates(directory=str(_here / "templates"))
 app = FastAPI(title="Recon")
+app.mount("/static", StaticFiles(directory=str(_here / "static")), name="static")
 
 _suggester: Suggester | None = None
 
@@ -127,14 +132,26 @@ def review(request: Request, page: int = 0):
 
 
 @app.post("/confirm/{tx_id}")
-def confirm(request: Request, tx_id: int, category_id: int = Form(...), page: int = Form(0)):
+def confirm(request: Request, tx_id: int, category_id: int = Form(...),
+            next: str = Form("/")):
+    """Confirm/override one transaction's category. Used by both the review queue
+    and the transactions page; ``next`` is where to return (preserves filters)."""
     user = _require_user(request)
     if not user:
         return _login_redirect()
     row = db.confirm(tx_id, category_id, user)
     if row is not None:
         suggester().learn(dict(row), category_id)
-    return RedirectResponse(f"/?page={page}", status_code=303)
+    return RedirectResponse(next or "/", status_code=303)
+
+
+@app.post("/admin/rebuild-memory")
+def rebuild_memory(request: Request, next: str = Form("/transactions")):
+    """Recompute the Gate 1 index from confirmed DB rows (propagates corrections)."""
+    if not _require_user(request):
+        return _login_redirect()
+    suggester().rebuild()
+    return RedirectResponse(next or "/transactions", status_code=303)
 
 
 # --- upload ----------------------------------------------------------------
@@ -176,4 +193,30 @@ def monthly(request: Request):
     return templates.TemplateResponse(
         request, "monthly.html",
         {"user": user, "months": months, "rows": rows, "totals": totals},
+    )
+
+
+# --- transactions (searchable list; also the monthly drill-down target) ----
+@app.get("/transactions", response_class=HTMLResponse)
+def transactions(request: Request, q: str = "", account: str = "",
+                 category_id: str = "", date_from: str = "", date_to: str = "",
+                 status: str = "all", source: str = "", page: int = 0):
+    user = _require_user(request)
+    if not user:
+        return _login_redirect()
+    f = {"q": q, "account": account, "category_id": category_id,
+         "date_from": date_from, "date_to": date_to, "status": status, "source": source}
+    per_page = 100
+    rows = db.search_transactions(f, limit=per_page, offset=page * per_page)
+    total = db.count_transactions(f)
+    # Query string of the active filters (no page) — for pagination + confirm's `next`.
+    qs = urlencode({k: v for k, v in f.items() if v and not (k == "status" and v == "all")})
+    return templates.TemplateResponse(
+        request, "transactions.html",
+        {
+            "user": user, "rows": rows, "total": total, "page": page,
+            "per_page": per_page, "filters": f, "qs": qs,
+            "categories": db.category_rows(), "discretionary": db.discretionary_ids(),
+            "accounts": db.accounts(), "queue_count": db.queue_count(),
+        },
     )

@@ -20,9 +20,34 @@ from recon.memory import MerchantMemory
 from recon.web import config, db
 
 
+def build_memory_from_db() -> MerchantMemory:
+    """Rebuild the Gate 1 index from the confirmed transactions in the DB.
+
+    The DB is the source of truth; ``memory.pkl`` is a derived cache. Incremental
+    ``add`` on confirm keeps it live, but it's append-only — a *correction* to an
+    already-confirmed row leaves the stale vote behind. A full rebuild from the
+    confirmed rows reconciles those corrections. Confirmed = ``category_id`` set
+    (seed history + human confirmations)."""
+    rows = db.query(
+        """SELECT account, clean_description, canonical_merchant, amount,
+                  category_id, raw_description
+           FROM transactions WHERE category_id IS NOT NULL"""
+    )
+    if not rows:
+        return MerchantMemory()
+    df = pd.DataFrame([dict(r) for r in rows])
+    return MerchantMemory.build(df)
+
+
 class Suggester:
     def __init__(self) -> None:
         self.memory = self._load_memory()
+
+    def rebuild(self) -> int:
+        """Recompute memory from the DB and persist. Returns the key count."""
+        self.memory = build_memory_from_db()
+        self.memory.save(config.MEMORY_PATH)
+        return len(self.memory._dist)
 
     @staticmethod
     def _load_memory() -> MerchantMemory:

@@ -47,7 +47,7 @@
       <td>
         <form method="post" action="/confirm/{{ r['id'] }}"
               style="display:flex; gap:.4rem; align-items:center;">
-          <input type="hidden" name="page" value="{{ page }}">
+          <input type="hidden" name="next" value="/?page={{ page }}">
           <select name="category_id" required>
             {% for c in categories %}
               <option value="{{ c['id'] }}"
