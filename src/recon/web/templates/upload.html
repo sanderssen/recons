@@ -1,0 +1,29 @@
+{% extends "base.html" %}
+{% block title %}Upload · Recon{% endblock %}
+{% block content %}
+<h1>Upload a statement</h1>
+
+{% if result %}
+  <div class="notice {% if result.startswith('error') %}err{% endif %}">{{ result }}</div>
+{% endif %}
+
+<div class="card" style="max-width:560px;">
+  <form method="post" action="/upload" enctype="multipart/form-data">
+    <p>
+      <label class="muted">Account</label><br>
+      <select name="account" required style="margin-top:.3rem; min-width:200px;">
+        {% for a in accounts %}<option value="{{ a }}">{{ a }}</option>{% endfor %}
+      </select>
+    </p>
+    <p>
+      <label class="muted">CSV file</label><br>
+      <input type="file" name="file" accept=".csv,text/csv" required style="margin-top:.3rem;">
+    </p>
+    <button class="primary" type="submit">Upload &amp; suggest</button>
+  </form>
+  <p class="muted" style="font-size:.82rem; margin-top:1rem;">
+    Duplicates (same account, date, amount &amp; description) are skipped automatically.
+    Each new row gets a suggested category and lands in the review queue.
+  </p>
+</div>
+{% endblock %}

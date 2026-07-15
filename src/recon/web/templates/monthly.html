@@ -1,0 +1,45 @@
+{% extends "base.html" %}
+{% block title %}Monthly · Recon{% endblock %}
+{% block content %}
+<h1>Monthly spend by category</h1>
+
+{% if not months %}
+  <div class="card"><p class="muted">No confirmed transactions yet.</p></div>
+{% else %}
+<div style="overflow-x:auto;">
+<table>
+  <thead>
+    <tr>
+      <th>Category</th>
+      {% for m in months %}<th class="num">{{ m }}</th>{% endfor %}
+      <th class="num">Total</th>
+    </tr>
+  </thead>
+  <tbody>
+  {% for r in rows %}
+    <tr>
+      <td>{{ r.category_id }} — {{ r.category }}</td>
+      {% for m in months %}
+        <td class="num">
+          {% set v = r.by_month.get(m) %}
+          {% if v %}{{ "%.0f"|format(v) }}{% else %}<span class="muted">·</span>{% endif %}
+        </td>
+      {% endfor %}
+      <td class="num"><strong>{{ "%.0f"|format(r.total) }}</strong></td>
+    </tr>
+  {% endfor %}
+  </tbody>
+  <tfoot>
+    <tr>
+      <th>Total</th>
+      {% for m in months %}<th class="num">{{ "%.0f"|format(totals[m]) }}</th>{% endfor %}
+      <th class="num">{{ "%.0f"|format(totals.values()|sum) }}</th>
+    </tr>
+  </tfoot>
+</table>
+</div>
+<p class="muted" style="font-size:.82rem; margin-top:.75rem;">
+  Sums of confirmed transaction amounts (money out is negative), grouped by month.
+</p>
+{% endif %}
+{% endblock %}

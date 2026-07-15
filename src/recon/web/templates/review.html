@@ -1,0 +1,73 @@
+{% extends "base.html" %}
+{% block title %}Review · Recon{% endblock %}
+{% block content %}
+<h1>Review queue
+  <span class="muted" style="font-size:.95rem; font-weight:400;">
+    {{ stats.pending }} pending · {{ stats.confirmed }} confirmed
+  </span>
+</h1>
+
+{% if not rows %}
+  <div class="card">
+    <p>Nothing left to review on this page. 🎉</p>
+    <p class="muted">Upload a bank CSV to bring in new transactions.</p>
+    <a class="btn primary" href="/upload">Upload a statement</a>
+  </div>
+{% else %}
+<table>
+  <thead>
+    <tr>
+      <th>Date</th><th>Acct</th><th>Description</th><th class="num">Amount</th>
+      <th>Suggestion</th><th>Confirm / override</th>
+    </tr>
+  </thead>
+  <tbody>
+  {% for r in rows %}
+    <tr>
+      <td class="muted">{{ r["date"] }}</td>
+      <td>{{ r["account"] }}</td>
+      <td>
+        {{ r["raw_description"] }}
+        {% if r["rationale"] %}
+          <div class="muted" style="font-size:.78rem;">{{ r["rationale"] }}</div>
+        {% endif %}
+      </td>
+      <td class="num">{{ "%.2f"|format(r["amount"] or 0) }}</td>
+      <td>
+        {% if r["suggestion_source"] %}
+          <span class="pill {{ r['suggestion_source'] }}">{{ r["suggestion_source"] }}</span>
+          {% if r["suggested_name"] %}<div>{{ r["suggested_name"] }}</div>{% endif %}
+          {% if r["confidence"] is not none %}
+            <span class="conf">{{ "%.0f%%"|format(r["confidence"] * 100) }}</span>
+          {% endif %}
+        {% else %}
+          <span class="muted">—</span>
+        {% endif %}
+      </td>
+      <td>
+        <form method="post" action="/confirm/{{ r['id'] }}"
+              style="display:flex; gap:.4rem; align-items:center;">
+          <input type="hidden" name="page" value="{{ page }}">
+          <select name="category_id" required>
+            {% for c in categories %}
+              <option value="{{ c['id'] }}"
+                {% if c['id'] == r['suggested_category_id'] %}selected{% endif %}>
+                {{ c['id'] }} — {{ c['name'] }}{% if c['id'] in discretionary %} ◆{% endif %}
+              </option>
+            {% endfor %}
+          </select>
+          <button class="primary" type="submit">Confirm</button>
+        </form>
+      </td>
+    </tr>
+  {% endfor %}
+  </tbody>
+</table>
+
+<div style="display:flex; gap:1rem; margin-top:1rem; align-items:center;">
+  {% if page > 0 %}<a class="btn" href="/?page={{ page - 1 }}">← Newer</a>{% endif %}
+  {% if rows|length == per_page %}<a class="btn" href="/?page={{ page + 1 }}">Older →</a>{% endif %}
+  <span class="muted" style="font-size:.82rem;">◆ = discretionary (human judgement)</span>
+</div>
+{% endif %}
+{% endblock %}

@@ -1,0 +1,32 @@
+{% extends "base.html" %}
+{% block title %}Sign in · Recon{% endblock %}
+{% block content %}
+<div class="card" style="max-width:420px; margin:3rem auto;">
+  <h1>Sign in to Recon</h1>
+  {% if sent %}
+    <div class="notice">Check your inbox — a login link is on its way.</div>
+  {% endif %}
+  {% if error %}
+    <div class="notice err">{{ error }}</div>
+  {% endif %}
+  <form method="post" action="/login">
+    <label class="muted" for="email">Email address</label>
+    <div style="display:flex; gap:.5rem; margin-top:.4rem;">
+      <input type="email" id="email" name="email" required placeholder="you@example.com"
+             style="flex:1;" autofocus>
+      <button class="primary" type="submit">
+        {% if dev_login %}Sign in{% else %}Send link{% endif %}
+      </button>
+    </div>
+  </form>
+  {% if dev_login %}
+    <p class="muted" style="margin-top:1rem; font-size:.82rem;">
+      Dev mode: any email signs in immediately (no email sent).
+    </p>
+  {% else %}
+    <p class="muted" style="margin-top:1rem; font-size:.82rem;">
+      We'll email you a one-time sign-in link. Allowlisted addresses only.
+    </p>
+  {% endif %}
+</div>
+{% endblock %}
