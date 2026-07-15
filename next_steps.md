@@ -102,10 +102,10 @@ it once.
   subtle heat shading; an **average/month** column and row/column totals.
 - **Drill-down:** category label and each category×month cell link into
   `/transactions?category_id=X&date_from=…&date_to=…` — no bespoke screen.
-- **Budget vs actual (Phase 3b, follow-on):** the old `monthly expenes` sheet had
-  budgeted / average / allowance-factor columns. Needs budget figures per category →
-  a small `budgets(category_id, monthly_budget)` table seeded from the xlsm Inputs
-  sheet + a settings screen to edit them. Overlay actual vs budget once present.
+- **Budget vs actual (Phase 3b, follow-on):** budget figures live in **column D of
+  the Monthly tab**, one per category. Seed a `budgets(category_id, monthly_budget)`
+  table from there, expose an **editable budgets screen** in the app, and overlay
+  actual vs budget in the monthly view + charts.
 - **Verify:** cell drill-down lands on exactly that category+month's transactions;
   totals reconcile with a raw SQL sum.
 - **Size:** M (redesign + drill-down) · M (budget/actual, later) · **Depends on:** #1
@@ -150,13 +150,15 @@ Not a feature, but nothing above is usable day-to-day until this is done.
 6. **Deploy hardening + tests** (#5) — before real daily use (can run in parallel).
 7. Budget vs actual (#3b) — last, needs budget data from you.
 
-## Open questions for you
+## Resolved decisions
 
-- **Budgets:** do you want budget-vs-actual reproduced? If so, are budget figures in
-  the xlsm Inputs sheet, or will you enter them fresh?
-- **Sign convention:** show expenses as positive magnitudes in the analysis views, or
-  keep the raw signed amounts?
-- **WWC history gap:** the Woolworths card files had *zero* overlap with the
-  spreadsheet history — was that account tracked before, or is this new coverage?
-- **Deploy timing:** build features locally first, or stand up the live site early so
-  you're using it for real while we iterate?
+- **Budgets:** yes — reproduce budget-vs-actual. Source: **column D of the Monthly
+  tab**, per category. Must be **editable in the app** (see #3b).
+- **Sign convention:** show expenses as **positive magnitudes** in the analysis views
+  (monthly, charts). Store raw signed amounts; flip sign at presentation. Income vs
+  expense distinguished explicitly.
+- **WWC history:** *no gap* — WWC is fully tracked in the spreadsheet (15,159 rows,
+  2012-05-22 → 2026-05-22). The uploads extend it forward (2026-05-23 → 2026-06-12);
+  the 7 WWC-3 duplicates were the boundary 2026-05-22 rows, correctly deduped.
+- **Deploy timing:** **stay local for now.** Defer #5 provisioning; keep `DEV_LOGIN`.
+  Tests from #5 can still be written in parallel.
