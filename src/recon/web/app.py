@@ -145,6 +145,22 @@ def confirm(request: Request, tx_id: int, category_id: int = Form(...),
     return RedirectResponse(next or "/", status_code=303)
 
 
+@app.post("/confirm-bulk")
+def confirm_bulk(request: Request, ids: list[int] = Form(default=[]),
+                 mode: str = Form("as_suggested"), category_id: int | None = Form(None),
+                 next: str = Form("/")):
+    """Confirm many rows at once — 'as_suggested' (accept each row's pick) or
+    'set_category' (force all to one). Learns the confirmed rows into memory."""
+    user = _require_user(request)
+    if not user:
+        return _login_redirect()
+    cid = category_id if mode == "set_category" else None
+    rows = db.confirm_bulk(ids, mode, cid, user)
+    if rows:
+        suggester().learn_many([dict(r) for r in rows])
+    return RedirectResponse(next or "/", status_code=303)
+
+
 @app.post("/admin/rebuild-memory")
 def rebuild_memory(request: Request, next: str = Form("/transactions")):
     """Recompute the Gate 1 index from confirmed DB rows (propagates corrections)."""

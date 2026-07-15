@@ -14,9 +14,31 @@
     <a class="btn primary" href="/upload">Upload a statement</a>
   </div>
 {% else %}
+
+<!-- Bulk actions. Row checkboxes below reference this form via form="bulk". -->
+<form id="bulk" method="post" action="/confirm-bulk"
+      class="card" style="display:flex; flex-wrap:wrap; gap:.6rem; align-items:center; margin-bottom:1rem;">
+  <input type="hidden" name="next" value="/?page={{ page }}">
+  <strong style="font-size:.9rem;">Bulk:</strong>
+  <button type="submit" name="mode" value="as_suggested" class="primary"
+          title="Accept each checked row's suggested category">Confirm selected as suggested</button>
+  <span class="muted">or set to</span>
+  <select name="category_id">
+    {% for c in categories %}
+      <option value="{{ c['id'] }}">{{ c['id'] }} — {{ c['name'] }}{% if c['id'] in discretionary %} ◆{% endif %}</option>
+    {% endfor %}
+  </select>
+  <button type="submit" name="mode" value="set_category">Set selected</button>
+  <span class="spacer" style="flex:1;"></span>
+  <button type="button" onclick="selectAll(true)">Select all</button>
+  <button type="button" onclick="selectGate1()">Select all Gate 1</button>
+  <button type="button" onclick="selectAll(false)">Clear</button>
+</form>
+
 <table>
   <thead>
     <tr>
+      <th><input type="checkbox" onclick="selectAll(this.checked)" title="select all"></th>
       <th>Date</th><th>Acct</th><th>Description</th><th class="num">Amount</th>
       <th>Suggestion</th><th>Confirm / override</th>
     </tr>
@@ -24,6 +46,8 @@
   <tbody>
   {% for r in rows %}
     <tr>
+      <td><input type="checkbox" class="rowcheck" name="ids" value="{{ r['id'] }}"
+                 form="bulk" data-source="{{ r['suggestion_source'] or '' }}"></td>
       <td class="muted">{{ r["date"] }}</td>
       <td>{{ r["account"] }}</td>
       <td>
@@ -69,5 +93,14 @@
   {% if rows|length == per_page %}<a class="btn" href="/?page={{ page + 1 }}">Older →</a>{% endif %}
   <span class="muted" style="font-size:.82rem;">◆ = discretionary (human judgement)</span>
 </div>
+
+<script>
+  function selectAll(on) {
+    document.querySelectorAll('.rowcheck').forEach(c => c.checked = on);
+  }
+  function selectGate1() {
+    document.querySelectorAll('.rowcheck').forEach(c => c.checked = (c.dataset.source === 'gate1'));
+  }
+</script>
 {% endif %}
 {% endblock %}

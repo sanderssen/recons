@@ -118,6 +118,38 @@ def confirm(tx_id: int, category_id: int, user: str) -> sqlite3.Row | None:
     return query_one("SELECT * FROM transactions WHERE id = ?", (tx_id,))
 
 
+def confirm_bulk(ids: list[int], mode: str, category_id: int | None,
+                 user: str) -> list[sqlite3.Row]:
+    """Confirm many transactions at once. mode='as_suggested' copies each row's
+    suggested_category_id (skipping rows with no suggestion); mode='set_category'
+    sets them all to ``category_id``. Returns the rows actually confirmed (for
+    memory learning)."""
+    if not ids:
+        return []
+    ph = ",".join("?" * len(ids))
+    if mode == "set_category":
+        if category_id is None:
+            return []
+        conn().execute(
+            f"""UPDATE transactions
+                SET category_id = ?, confirmed_by = ?, confirmed_at = datetime('now')
+                WHERE id IN ({ph})""",
+            (category_id, user, *ids),
+        )
+    else:  # as_suggested
+        conn().execute(
+            f"""UPDATE transactions
+                SET category_id = suggested_category_id, confirmed_by = ?,
+                    confirmed_at = datetime('now')
+                WHERE id IN ({ph}) AND suggested_category_id IS NOT NULL""",
+            (user, *ids),
+        )
+    conn().commit()
+    return query(
+        f"SELECT * FROM transactions WHERE id IN ({ph}) AND category_id IS NOT NULL", ids
+    )
+
+
 def review_queue(limit: int = 50, offset: int = 0) -> list[sqlite3.Row]:
     """Unconfirmed transactions, most-uncertain first (active learning):
     gate2 before gate1, then lowest confidence, then newest."""

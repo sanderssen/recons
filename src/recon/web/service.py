@@ -75,3 +75,14 @@ class Suggester:
             raw_description=tx.get("raw_description"),
         )
         self.memory.save(config.MEMORY_PATH)
+
+    def learn_many(self, rows: list[dict]) -> None:
+        """Fold many confirmed transactions into memory with a single save.
+        Each row must carry its confirmed ``category_id``."""
+        for r in rows:
+            self.memory.add(
+                r["clean_description"], r["canonical_merchant"], r["account"],
+                r.get("amount"), r["category_id"], raw_description=r.get("raw_description"),
+            )
+        if rows:
+            self.memory.save(config.MEMORY_PATH)
