@@ -16,7 +16,7 @@ from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
-from recon.web import auth, config, db
+from recon.web import auth, charts, config, db
 from recon.web.ingest import ingest
 from recon.web.service import Suggester
 
@@ -266,6 +266,51 @@ async def budgets_save(request: Request):
             continue
         db.set_budget(c["id"], -abs(mag))  # UI is positive spend; store signed (expense)
     return RedirectResponse("/budgets?saved=1", status_code=303)
+
+
+# --- charts dashboard ------------------------------------------------------
+@app.get("/charts", response_class=HTMLResponse)
+def charts_dashboard(request: Request, window: str = "24"):
+    user = _require_user(request)
+    if not user:
+        return _login_redirect()
+    months_all, rows = db.monthly_pivot()
+    budgets = db.budgets()
+    if window == "all" or not months_all:
+        months = months_all
+    else:
+        months = months_all[-max(1, int(window)):]
+
+    def mag(v):  # signed stored -> positive magnitude (bars are always upward;
+        return abs(v) if v else 0.0   # income categories show their size, not a negative bar
+
+    # Headline: total spend per month (+ total budget line).
+    totals = [mag(sum(r["by_month"].get(m, 0.0) for r in rows)) for m in months]
+    total_budget = mag(sum(budgets.values())) or None
+    headline = charts.bar_chart(months, totals, budget=total_budget, width=900, height=220)
+
+    # Per-category small multiples, biggest spend first, only those active in window.
+    cards = []
+    for r in rows:
+        series = [mag(r["by_month"].get(m, 0.0)) for m in months]
+        if not any(series):
+            continue
+        total = sum(series)
+        budget = mag(budgets.get(r["category_id"])) if r["category_id"] in budgets else None
+        cards.append({
+            "category_id": r["category_id"], "category": r["category"],
+            "total": total, "avg": total / len(months) if months else 0.0,
+            "budget": budget,
+            "svg": charts.bar_chart(months, series, budget=budget,
+                                    width=320, height=90, axis=False),
+        })
+    cards.sort(key=lambda c: -c["total"])
+
+    return templates.TemplateResponse(
+        request, "charts.html",
+        {"user": user, "headline": headline, "cards": cards, "months": months,
+         "window": window, "n_all": len(months_all), "queue_count": db.queue_count()},
+    )
 
 
 # --- transactions (searchable list; also the monthly drill-down target) ----

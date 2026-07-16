@@ -1,0 +1,42 @@
+{% extends "base.html" %}
+{% block title %}Charts · Recon{% endblock %}
+{% block content %}
+<h1>Spend dashboard</h1>
+
+<div style="display:flex; gap:1rem; align-items:center; margin-bottom:1rem;">
+  <span class="muted" style="font-size:.82rem;">Window:</span>
+  {% for w, label in [("12","12 months"), ("24","24 months"), ("all","all " ~ n_all)] %}
+    <a class="btn {% if window == w %}primary{% endif %}" href="/charts?window={{ w }}">{{ label }}</a>
+  {% endfor %}
+</div>
+
+{% if not months %}
+  <div class="card"><p class="muted">No confirmed transactions yet.</p></div>
+{% else %}
+
+<div class="card" style="margin-bottom:1.5rem;">
+  <div style="display:flex; justify-content:space-between; align-items:baseline;">
+    <strong>Total spend per month</strong>
+    <span class="muted" style="font-size:.8rem;">{{ months[0] }} – {{ months[-1] }} · <span style="color:var(--bad);">— — budget</span></span>
+  </div>
+  {{ headline|safe }}
+</div>
+
+<h2 style="font-size:1rem; margin:0 0 .75rem;">By category
+  <span class="muted" style="font-weight:400; font-size:.85rem;">biggest spend first · red bar = over budget that month</span>
+</h2>
+<div style="display:grid; grid-template-columns:repeat(auto-fill, minmax(300px, 1fr)); gap:1rem;">
+  {% for c in cards %}
+    <div class="card" style="padding:.75rem;">
+      <div style="display:flex; justify-content:space-between; align-items:baseline; margin-bottom:.35rem;">
+        <a href="/monthly" style="font-weight:600; color:inherit; text-decoration:none; font-size:.9rem;">{{ c.category }}</a>
+        <span class="muted" style="font-size:.78rem;">
+          avg {{ "{:,.0f}".format(c.avg) }}{% if c.budget %} / {{ "{:,.0f}".format(c.budget) }}{% endif %}
+        </span>
+      </div>
+      {{ c.svg|safe }}
+    </div>
+  {% endfor %}
+</div>
+{% endif %}
+{% endblock %}
