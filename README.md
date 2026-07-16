@@ -90,6 +90,9 @@ living with `memory.pkl` and backups under `RECON_DATA_DIR` (a mounted volume in
 prod). See `DEPLOY_NEW_SERVICE.md` for the Coolify deploy contract and the
 "Recon deploy" notes there.
 
+**How Gate 1 memory works and the recategorisation-drift risk** (why you rebuild
+after correcting confirmed rows): see `docs/gate1-memory.md`.
+
 ```bash
 pip install -e ".[web]"
 python -m recon.extract            # -> data/transactions.parquet  (once)
