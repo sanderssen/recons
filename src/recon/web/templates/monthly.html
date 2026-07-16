@@ -3,43 +3,83 @@
 {% block content %}
 <h1>Monthly spend by category</h1>
 
+<div style="display:flex; gap:1rem; align-items:center; margin-bottom:1rem;">
+  <span class="muted" style="font-size:.82rem;">Show:</span>
+  {% for w, label in [("13","13 months"), ("25","25 months"), ("all","all " ~ n_all)] %}
+    <a class="btn {% if window == w %}primary{% endif %}" href="/monthly?window={{ w }}">{{ label }}</a>
+  {% endfor %}
+</div>
+
 {% if not months %}
   <div class="card"><p class="muted">No confirmed transactions yet.</p></div>
 {% else %}
-<div style="overflow-x:auto;">
-<table>
+<style>
+  .pivot { border-collapse:separate; border-spacing:0; }
+  .pivot th.cat, .pivot td.cat { position:sticky; left:0; background:#fff; z-index:2;
+        text-align:left; min-width:200px; box-shadow:1px 0 0 var(--line); }
+  .pivot thead th { position:sticky; top:0; background:#fff; z-index:1; }
+  .pivot thead th.cat { z-index:3; }
+  .pivot td.num a { color:inherit; text-decoration:none; display:block; }
+  .pivot td.num a:hover { text-decoration:underline; }
+  .income { color:var(--good); }   /* negative display value = money in */
+</style>
+<div style="overflow-x:auto; max-height:80vh;">
+<table class="pivot">
   <thead>
     <tr>
-      <th>Category</th>
+      <th class="cat">Category</th>
       {% for m in months %}<th class="num">{{ m }}</th>{% endfor %}
+      <th class="num">Avg/mo</th>
+      <th class="num">Budget</th>
       <th class="num">Total</th>
     </tr>
   </thead>
   <tbody>
   {% for r in rows %}
     <tr>
-      <td>{{ r.category_id }} — {{ r.category }}</td>
+      <td class="cat"><a href="/transactions?status=confirmed&category_id={{ r.category_id }}"
+            style="color:inherit; text-decoration:none;">{{ r.category_id }} — {{ r.category }}</a></td>
       {% for m in months %}
-        <td class="num">
-          {% set v = r.by_month.get(m) %}
-          {% if v %}{{ "%.0f"|format(v) }}{% else %}<span class="muted">·</span>{% endif %}
-        </td>
+        {% set v = r.by_month.get(m) %}
+        {% if v %}
+          {% set disp = -v %}
+          {% set shade = (v|abs / heat_max) if v < 0 else 0 %}
+          <td class="num" style="background:rgba(37,99,235,{{ '%.3f'|format(shade * 0.33) }});">
+            <a href="/transactions?status=confirmed&category_id={{ r.category_id }}&date_from={{ m }}-01&date_to={{ m }}-31"
+               class="{% if disp < 0 %}income{% endif %}">{{ "{:,.0f}".format(disp) }}</a>
+          </td>
+        {% else %}
+          <td class="num"><span class="muted">·</span></td>
+        {% endif %}
       {% endfor %}
-      <td class="num"><strong>{{ "%.0f"|format(r.total) }}</strong></td>
+      {% set budget = budgets.get(r.category_id) %}
+      {% if budget %}
+        {% set over = r.avg < budget %}  {# more negative than budget = over spend #}
+        <td class="num" style="color:{{ 'var(--bad)' if over else 'var(--good)' }};"
+            title="{{ 'over' if over else 'under' }} budget">{{ "{:,.0f}".format(-r.avg) }}</td>
+        <td class="num muted">{{ "{:,.0f}".format(-budget) }}</td>
+      {% else %}
+        <td class="num muted">{{ "{:,.0f}".format(-r.avg) }}</td>
+        <td class="num muted">·</td>
+      {% endif %}
+      <td class="num"><strong class="{% if -r.total < 0 %}income{% endif %}">{{ "{:,.0f}".format(-r.total) }}</strong></td>
     </tr>
   {% endfor %}
   </tbody>
   <tfoot>
     <tr>
-      <th>Total</th>
-      {% for m in months %}<th class="num">{{ "%.0f"|format(totals[m]) }}</th>{% endfor %}
-      <th class="num">{{ "%.0f"|format(totals.values()|sum) }}</th>
+      <th class="cat">Total</th>
+      {% for m in months %}<th class="num">{{ "{:,.0f}".format(-col_totals[m]) }}</th>{% endfor %}
+      <th class="num"></th>
+      <th class="num"></th>
+      <th class="num">{{ "{:,.0f}".format(-grand_total) }}</th>
     </tr>
   </tfoot>
 </table>
 </div>
 <p class="muted" style="font-size:.82rem; margin-top:.75rem;">
-  Sums of confirmed transaction amounts (money out is negative), grouped by month.
+  Confirmed spend shown as positive magnitudes; <span class="income">green</span> = money in.
+  Click any figure to drill into those transactions. Totals/averages cover the displayed window.
 </p>
 {% endif %}
 {% endblock %}

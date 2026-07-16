@@ -1,0 +1,30 @@
+{% extends "base.html" %}
+{% block title %}Budgets · Recon{% endblock %}
+{% block content %}
+<h1>Monthly budgets</h1>
+
+{% if saved %}<div class="notice">Budgets saved.</div>{% endif %}
+
+<p class="muted" style="font-size:.85rem;">
+  Monthly budget per category, as positive amounts (spend). Blank = no budget.
+  Seeded from the spreadsheet's Monthly tab; edit and save here.
+</p>
+
+<form method="post" action="/budgets" class="card" style="max-width:560px;">
+  <table>
+    <thead><tr><th>Category</th><th class="num">Monthly budget</th></tr></thead>
+    <tbody>
+    {% for c in categories %}
+      <tr>
+        <td>{{ c['id'] }} — {{ c['name'] }}{% if c['is_discretionary'] %} ◆{% endif %}</td>
+        <td class="num">
+          <input type="number" step="1" name="budget_{{ c['id'] }}" style="width:120px; text-align:right;"
+                 value="{% if budgets.get(c['id']) is not none %}{{ '%.0f'|format(-budgets[c['id']]) }}{% endif %}">
+        </td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  <div style="margin-top:1rem;"><button class="primary" type="submit">Save budgets</button></div>
+</form>
+{% endblock %}

@@ -200,16 +200,72 @@ async def upload_submit(request: Request, account: str = Form(...), file: Upload
 
 # --- monthly view ----------------------------------------------------------
 @app.get("/monthly", response_class=HTMLResponse)
-def monthly(request: Request):
+def monthly(request: Request, window: str = "13"):
     user = _require_user(request)
     if not user:
         return _login_redirect()
-    months, rows = db.monthly_pivot()
-    totals = {m: sum(r["by_month"].get(m, 0.0) for r in rows) for m in months}
+    months_all, rows = db.monthly_pivot()
+    # Window to the most recent N months (default 13) — the full history is ~170
+    # columns. window=all shows everything.
+    if window == "all" or not months_all:
+        months = months_all
+    else:
+        n = max(1, int(window))
+        months = months_all[-n:]
+
+    # Recompute per-category total/avg over the *displayed* window; drop rows with
+    # no activity in it. Amounts are stored signed (negative = money out); the view
+    # shows spend as positive magnitudes, so negate at presentation.
+    view_rows = []
+    for r in rows:
+        total = sum(r["by_month"].get(m, 0.0) for m in months)
+        if not any(m in r["by_month"] for m in months):
+            continue
+        view_rows.append({**r, "total": total, "avg": total / len(months) if months else 0.0})
+    view_rows.sort(key=lambda x: x["total"])  # biggest spend (most negative) first
+
+    col_totals = {m: sum(r["by_month"].get(m, 0.0) for r in view_rows) for m in months}
+    grand_total = sum(col_totals.values())
+    # For heat shading: largest single-cell expense magnitude on display.
+    heat_max = max((abs(v) for r in view_rows for v in r["by_month"].values()
+                    if v and abs(v)), default=1.0)
     return templates.TemplateResponse(
         request, "monthly.html",
-        {"user": user, "months": months, "rows": rows, "totals": totals},
+        {"user": user, "months": months, "rows": view_rows, "col_totals": col_totals,
+         "grand_total": grand_total, "heat_max": heat_max, "window": window,
+         "n_all": len(months_all), "budgets": db.budgets()},
     )
+
+
+# --- budgets ---------------------------------------------------------------
+@app.get("/budgets", response_class=HTMLResponse)
+def budgets_form(request: Request, saved: int = 0):
+    user = _require_user(request)
+    if not user:
+        return _login_redirect()
+    return templates.TemplateResponse(
+        request, "budgets.html",
+        {"user": user, "categories": db.category_rows(), "budgets": db.budgets(),
+         "saved": saved, "queue_count": db.queue_count()},
+    )
+
+
+@app.post("/budgets")
+async def budgets_save(request: Request):
+    user = _require_user(request)
+    if not user:
+        return _login_redirect()
+    form = await request.form()
+    for c in db.category_rows():
+        raw = str(form.get(f"budget_{c['id']}", "")).strip().replace(",", "")
+        if raw == "":
+            continue
+        try:
+            mag = float(raw)
+        except ValueError:
+            continue
+        db.set_budget(c["id"], -abs(mag))  # UI is positive spend; store signed (expense)
+    return RedirectResponse("/budgets?saved=1", status_code=303)
 
 
 # --- transactions (searchable list; also the monthly drill-down target) ----

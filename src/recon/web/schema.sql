@@ -39,6 +39,13 @@ CREATE TABLE IF NOT EXISTS transactions (
     created_at           TEXT NOT NULL DEFAULT (datetime('now'))
 );
 
+-- Per-category monthly budget (seeded from the xlsm Monthly tab col D; editable).
+-- Stored signed like amounts (negative = expense budget).
+CREATE TABLE IF NOT EXISTS budgets (
+    category_id     INTEGER PRIMARY KEY REFERENCES categories(id),
+    monthly_budget  REAL NOT NULL
+);
+
 -- Review queue scans unconfirmed rows, ordered by uncertainty.
 CREATE INDEX IF NOT EXISTS ix_tx_unconfirmed ON transactions(category_id, confidence);
 -- Monthly pivot groups confirmed rows by date.

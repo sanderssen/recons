@@ -86,6 +86,19 @@ def accounts() -> list[str]:
     return [r["code"] for r in query("SELECT code FROM accounts ORDER BY code")]
 
 
+def budgets() -> dict[int, float]:
+    return {r["category_id"]: r["monthly_budget"]
+            for r in query("SELECT category_id, monthly_budget FROM budgets")}
+
+
+def set_budget(category_id: int, monthly_budget: float) -> None:
+    execute(
+        """INSERT INTO budgets (category_id, monthly_budget) VALUES (?, ?)
+           ON CONFLICT(category_id) DO UPDATE SET monthly_budget = excluded.monthly_budget""",
+        (category_id, monthly_budget),
+    )
+
+
 # --- transactions ----------------------------------------------------------
 def insert_transaction(tx: dict) -> int | None:
     """Insert one transaction. Returns the new id, or None if it's a duplicate
