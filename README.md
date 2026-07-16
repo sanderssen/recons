@@ -94,8 +94,10 @@ prod). See `DEPLOY_NEW_SERVICE.md` for the Coolify deploy contract and the
 pip install -e ".[web]"
 python -m recon.extract            # -> data/transactions.parquet  (once)
 python -m recon.web.seed           # parquet history -> data/recon.db + memory.pkl
+python -m recon.web.seed_budgets   # xlsm Monthly tab (col D) -> budgets table
 uvicorn recon.web.app:app --reload # http://localhost:8000  (DEV_LOGIN on)
 python -m recon.web.backup         # consistent gzip snapshot -> data/backups/
+python -m recon.web.rebuild        # rebuild Gate 1 memory from confirmed rows
 ```
 
 ### Production env vars (Coolify, secrets locked)
