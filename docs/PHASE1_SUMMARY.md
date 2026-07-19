@@ -218,6 +218,9 @@ spaces). Override the Gate 2 model with `RECON_GATE2_MODEL`.
 ## 9. Reference
 
 - Approved plan: `~/.claude/plans/read-project-outline-md-and-develop-calm-turtle.md`
-- Deploy contract: `DEPLOY_NEW_SERVICE.md`
-- Outline: `project_outline.md`
-- Pipeline docs: `README.md`
+- Deploy contract: `DEPLOY_NEW_SERVICE.md` (now in `docs/`)
+- Outline: `project_outline.md` (now in `docs/`)
+- Pipeline docs: `../README.md`
+
+> Note: this is a historical Phase 1 handoff (archive). For current status and next
+> steps see `../PROJECT_SUMMARY.md`; the codebase has moved well past Phase 1.
