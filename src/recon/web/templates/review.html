@@ -15,10 +15,24 @@
   </div>
 {% else %}
 
+{# Current sort state, carried through pagination and confirm/bulk redirects so the
+   order (and page) survive a save. Column headers below reset to page 0. #}
+{% set sortqs = "page=" ~ page ~ "&sort=" ~ sort ~ "&dir=" ~ dir %}
+{% macro sorth(key, label, cls="") %}
+  {% set active = (sort == key) %}
+  {% set newdir = 'desc' if (active and dir == 'asc') else 'asc' %}
+  {% set arrow = (' ▲' if dir == 'asc' else ' ▼') if active else '' %}
+  <th class="{{ cls }}">
+    <a href="/?sort={{ key }}&dir={{ newdir }}"
+       style="color:inherit; text-decoration:none;{% if active %} font-weight:700;{% endif %}"
+       title="Sort by {{ label }}">{{ label }}{{ arrow }}</a>
+  </th>
+{% endmacro %}
+
 <!-- Bulk actions. Row checkboxes below reference this form via form="bulk". -->
 <form id="bulk" method="post" action="/confirm-bulk"
       class="card" style="display:flex; flex-wrap:wrap; gap:.6rem; align-items:center; margin-bottom:1rem;">
-  <input type="hidden" name="next" value="/?page={{ page }}">
+  <input type="hidden" name="next" value="/?{{ sortqs }}">
   <strong style="font-size:.9rem;">Bulk:</strong>
   <button type="submit" name="mode" value="as_suggested" class="primary"
           title="Accept each checked row's suggested category">Confirm selected as suggested</button>
@@ -39,8 +53,9 @@
   <thead>
     <tr>
       <th><input type="checkbox" onclick="selectAll(this.checked)" title="select all"></th>
-      <th>Date</th><th>Acct</th><th>Description</th><th class="num">Amount</th>
-      <th>Suggestion</th><th>Confirm / override</th>
+      {{ sorth("date","Date") }}{{ sorth("account","Acct") }}{{ sorth("description","Description") }}
+      {{ sorth("amount","Amount","num") }}{{ sorth("suggestion","Suggestion") }}
+      <th>Confirm / override</th>
     </tr>
   </thead>
   <tbody>
@@ -71,7 +86,7 @@
       <td>
         <form method="post" action="/confirm/{{ r['id'] }}"
               style="display:flex; gap:.4rem; align-items:center;">
-          <input type="hidden" name="next" value="/?page={{ page }}">
+          <input type="hidden" name="next" value="/?{{ sortqs }}">
           <select name="category_id" required>
             {% for c in categories %}
               <option value="{{ c['id'] }}"
@@ -89,8 +104,9 @@
 </table>
 
 <div style="display:flex; gap:1rem; margin-top:1rem; align-items:center;">
-  {% if page > 0 %}<a class="btn" href="/?page={{ page - 1 }}">← Newer</a>{% endif %}
-  {% if rows|length == per_page %}<a class="btn" href="/?page={{ page + 1 }}">Older →</a>{% endif %}
+  {% if page > 0 %}<a class="btn" href="/?page={{ page - 1 }}&sort={{ sort }}&dir={{ dir }}">← Newer</a>{% endif %}
+  {% if rows|length == per_page %}<a class="btn" href="/?page={{ page + 1 }}&sort={{ sort }}&dir={{ dir }}">Older →</a>{% endif %}
+  {% if sort %}<a class="btn" href="/" title="Back to most-uncertain-first">↺ Default order</a>{% endif %}
   <span class="muted" style="font-size:.82rem;">◆ = discretionary (human judgement)</span>
 </div>
 
@@ -103,4 +119,22 @@
   }
 </script>
 {% endif %}
+
+<script>
+  // Keep the scroll position across a confirm/bulk POST → redirect → GET. Without
+  // this the reload lands at the top; with it you stay where you were (the list
+  // just shifts up by the row you cleared). Lives outside the rows/empty branch so
+  // it always runs — including to clear a stale value after clearing a page's last row.
+  (function () {
+    var KEY = 'review_scroll';
+    document.addEventListener('submit', function () {
+      sessionStorage.setItem(KEY, String(window.scrollY));
+    });
+    var y = sessionStorage.getItem(KEY);
+    if (y !== null) {
+      sessionStorage.removeItem(KEY);
+      window.scrollTo(0, parseInt(y, 10));
+    }
+  })();
+</script>
 {% endblock %}

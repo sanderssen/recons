@@ -1,0 +1,193 @@
+{% extends "base.html" %}
+{% block title %}Recon / Transfer · Recon{% endblock %}
+{% block content %}
+<style>
+  .income { color:var(--good); }
+  .badge { display:inline-block; padding:.08rem .5rem; border-radius:999px; font-size:.7rem; font-weight:700; }
+  .badge.missing  { background:#ffedd5; color:#9a3412; }   /* needs review */
+  .badge.intended { background:#e0f2fe; color:#075985; }   /* intended residual */
+  .badge.unmatched{ background:#f1f5f9; color:#64748b; }    /* no partner found */
+  .warn { color:var(--warn); font-size:.78rem; }
+  tr.pairrow td { background:rgba(37,99,235,0.08); }   /* matched transfer pair */
+</style>
+<h1>Recon / Transfer reconciliation</h1>
+
+{% if not months %}
+  <div class="card"><p class="muted">No Recon / Transfer transactions yet.</p></div>
+{% else %}
+
+{% set nexturl = "/recon?month=" ~ month ~ "&sort=" ~ sort ~ "&dir=" ~ dir %}
+
+<div style="display:flex; gap:.75rem; align-items:center; margin-bottom:1rem; flex-wrap:wrap;">
+  {% if prev_month %}<a class="btn" href="/recon?month={{ prev_month }}&sort={{ sort }}&dir={{ dir }}">← {{ prev_month }}</a>
+  {% else %}<span class="btn muted" style="opacity:.4;">←</span>{% endif %}
+  <select onchange="location.href='/recon?month='+this.value+'&sort={{ sort }}&dir={{ dir }}'">
+    {% for m in months %}<option value="{{ m }}" {% if m==month %}selected{% endif %}>{{ m }}</option>{% endfor %}
+  </select>
+  {% if next_month %}<a class="btn" href="/recon?month={{ next_month }}&sort={{ sort }}&dir={{ dir }}">{{ next_month }} →</a>
+  {% else %}<span class="btn muted" style="opacity:.4;">→</span>{% endif %}
+</div>
+
+<div class="card" style="display:flex; gap:2rem; align-items:baseline; flex-wrap:wrap; margin-bottom:1rem;">
+  <div><span class="muted" style="font-size:.78rem;">NET THIS MONTH</span><br>
+    <strong style="font-size:1.35rem;">{{ "{:,.2f}".format(net) }}</strong>
+    <span class="muted" style="font-size:.78rem;">sum of all legs</span></div>
+  <div><span class="muted" style="font-size:.78rem;">EXPECTED (mortgage residual)</span><br>
+    {% if bond.expected is not none %}
+      <strong style="font-size:1.35rem;">{{ "{:,.2f}".format(bond.expected) }}</strong>
+      <span class="muted" style="font-size:.78rem;" title="Recon should net to this once every transfer pair cancels">
+        = {{ "{:,.0f}".format(bond.debit.amount) }} debit order − {{ "{:,.0f}".format(-bond.interest.amount) }} interest</span>
+    {% else %}
+      <strong style="font-size:1.35rem;" class="muted">n/a</strong>
+      <span class="muted" style="font-size:.78rem;">no bond debit-order / interest tagged this month</span>
+    {% endif %}</div>
+  {% if bond.expected is not none %}
+  {% set gap = net - bond.expected %}
+  <div><span class="muted" style="font-size:.78rem;">UNRECONCILED (net − expected)</span><br>
+    <strong style="font-size:1.35rem; color:{{ 'var(--good)' if gap|abs < 1 else 'var(--bad)' }};">{{ "{:,.2f}".format(gap) }}</strong>
+    <span class="muted" style="font-size:.78rem;">{{ '✓ balanced' if gap|abs < 1 else 'unpaired legs remain' }}</span></div>
+  {% endif %}
+  <div><span class="muted" style="font-size:.78rem;">NEEDS REVIEW</span><br>
+    <strong style="font-size:1.35rem; color:{{ 'var(--warn)' if counts.missing else 'var(--good)' }};">{{ counts.missing }}</strong></div>
+</div>
+
+{% macro state_badge(state) %}
+  {% if state == 'missing' %}<span class="badge missing">needs review</span>
+  {% elif state == 'intended' %}<span class="badge intended">intended net</span>
+  {% else %}<span class="badge unmatched">no match</span>{% endif %}
+{% endmacro %}
+
+{% macro cand_rows(leg) %}
+  <table style="margin-top:.6rem;">
+    <thead><tr><th>Date</th><th>Acct</th><th>Description</th><th class="num">Amount</th>
+      <th>Currently</th><th></th></tr></thead>
+    <tbody>
+    {% for c in leg.pending %}
+      <tr>
+        <td class="muted">{{ c.date }}</td><td>{{ c.account }}</td>
+        <td>{{ c.raw_description }}</td>
+        <td class="num {% if c.amount > 0 %}income{% endif %}">{{ "{:,.2f}".format(c.amount) }}</td>
+        <td><span class="pill {{ c.suggestion_source or 'gate2' }}">pending</span></td>
+        <td>
+          <form method="post" action="/confirm/{{ c.id }}" style="margin:0;">
+            <input type="hidden" name="category_id" value="25">
+            <input type="hidden" name="next" value="{{ nexturl }}">
+            <button type="submit" class="primary" title="Tag this unreviewed transaction into Recon / Transfer">→ Recon</button>
+          </form>
+        </td>
+      </tr>
+    {% endfor %}
+    {% for c in leg.booked %}
+      <tr>
+        <td class="muted">{{ c.date }}</td><td>{{ c.account }}</td>
+        <td>{{ c.raw_description }}</td>
+        <td class="num {% if c.amount > 0 %}income{% endif %}">{{ "{:,.2f}".format(c.amount) }}</td>
+        <td><span class="muted">{{ c.category_name }}</span></td>
+        <td>
+          <form method="post" action="/confirm/{{ c.id }}" style="margin:0; display:flex; gap:.4rem; align-items:center;"
+                onsubmit="return confirm('“{{ c.raw_description|e }}” is booked as {{ c.category_name|e }}. Moving it into Recon / Transfer removes it from your Monthly table. Continue?');">
+            <input type="hidden" name="category_id" value="25">
+            <input type="hidden" name="next" value="{{ nexturl }}">
+            <button type="submit" title="Move a booked transaction into Recon / Transfer">→ Recon</button>
+            <span class="warn">⚠ leaves Monthly</span>
+          </form>
+        </td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+{% endmacro %}
+
+{% if lonely %}
+<h2 style="font-size:1.05rem; margin:1.25rem 0 .5rem;">Unpaired legs</h2>
+<p class="muted" style="font-size:.82rem; margin-top:0;">
+  <span class="badge missing">needs review</span> an unreviewed transaction with the exact opposite
+  amount exists (±3 days) — likely the untagged partner; “→ Recon” tags it in.
+  <span class="badge intended">intended net</span> the only match is already booked in a real
+  category (mortgage-style) — this is the expected residual, so leave it (moving the booked leg
+  would drop it from Monthly).
+  <span class="badge unmatched">no match</span> no opposite amount found — you decide.</p>
+
+{% for r in lonely %}
+<div class="card" style="margin-bottom:.9rem; padding:.85rem 1rem;">
+  <div style="display:flex; gap:1rem; align-items:baseline; flex-wrap:wrap;">
+    {{ state_badge(r.state) }}
+    <strong>{{ r.date }}</strong>
+    <span>{{ r.account }}</span>
+    <span class="muted">{{ r.raw_description }}</span>
+    <span style="flex:1;"></span>
+    <span class="num {% if r.amount > 0 %}income{% endif %}"
+          style="font-variant-numeric:tabular-nums;"><strong>{{ "{:,.2f}".format(r.amount) }}</strong></span>
+    <span class="muted num">|{{ "{:,.2f}".format(r.abs) }}|</span>
+  </div>
+
+  {# Recategorise THIS leg out of Recon (e.g. a bank fee that isn't a transfer). #}
+  <form method="post" action="/confirm/{{ r.id }}"
+        style="display:flex; gap:.4rem; align-items:center; margin-top:.5rem;">
+    <input type="hidden" name="next" value="{{ nexturl }}">
+    <span class="muted" style="font-size:.82rem;">Move this leg to:</span>
+    <select name="category_id" required>
+      {% for c in categories %}
+        <option value="{{ c['id'] }}" {% if c['id']==recon_cat %}selected{% endif %}>
+          {{ c['id'] }} — {{ c['name'] }}{% if c['id'] in discretionary %} ◆{% endif %}
+        </option>
+      {% endfor %}
+    </select>
+    <button type="submit" title="Recategorise this leg (removes it from Recon / Transfer)">Save</button>
+  </form>
+
+  {% if r.pending or r.booked %}{{ cand_rows(r) }}
+  {% else %}<p class="muted" style="margin:.5rem 0 0; font-size:.85rem;">No candidate partner within ±3 days.</p>{% endif %}
+</div>
+{% endfor %}
+{% else %}
+<div class="notice" style="margin:1rem 0;">Every leg this month is paired. ✓</div>
+{% endif %}
+
+<h2 style="font-size:1.05rem; margin:1.5rem 0 .5rem;">All Recon / Transfer legs — {{ month }}</h2>
+{% macro sorth(key, label, cls="") %}
+  {% set active = (sort == key) %}
+  {% set newdir = 'desc' if (active and dir == 'asc') else 'asc' %}
+  {% set arrow = (' ▲' if dir == 'asc' else ' ▼') if active else '' %}
+  <th class="{{ cls }}">
+    <a href="/recon?month={{ month }}&sort={{ key }}&dir={{ newdir }}"
+       style="color:inherit; text-decoration:none;{% if active %} font-weight:700;{% endif %}"
+       title="Sort by {{ label }}">{{ label }}{{ arrow }}</a>
+  </th>
+{% endmacro %}
+<table>
+  <thead>
+    <tr>{{ sorth("date","Date") }}{{ sorth("account","Acct") }}{{ sorth("description","Description") }}
+        {{ sorth("amount","Amount","num") }}{{ sorth("abs","Abs","num") }}{{ sorth("status","Match") }}</tr>
+  </thead>
+  <tbody>
+  {% for r in rows %}
+    <tr class="{% if r.matched %}pairrow{% endif %}">
+      <td class="muted">{{ r.date }}</td>
+      <td>{{ r.account }}</td>
+      <td>{{ r.raw_description }}</td>
+      <td class="num {% if r.amount > 0 %}income{% endif %}">{{ "{:,.2f}".format(r.amount) }}</td>
+      <td class="num">{{ "{:,.2f}".format(r.abs) }}</td>
+      <td>
+        {% if r.matched %}
+          <span style="color:var(--good);" title="Paired with {{ r.partner.account }} {{ r.partner.date }} {{ '{:,.2f}'.format(r.partner.amount) }}">✓ {{ r.partner.account }} {{ r.partner.date }}</span>
+        {% elif r.state == 'missing' %}
+          <span style="color:var(--warn);">⚠ missing partner ({{ r.pending|length }})</span>
+        {% elif r.state == 'intended' %}
+          <span style="color:#075985;" title="Offset by a booked expense — intended residual">≈ intended · booked {{ r.booked[0].category_name }}</span>
+        {% else %}
+          <span class="muted">— no partner (±3d)</span>
+        {% endif %}
+      </td>
+    </tr>
+  {% endfor %}
+  </tbody>
+</table>
+<p class="muted" style="font-size:.8rem; margin-top:.6rem;">
+  Row shaded <span style="background:rgba(37,99,235,0.18); padding:0 .3rem;">blue</span> = a matched
+  transfer pair (its partner is in Recon, so the two cancel out).
+  Amount colour shows direction: <span class="income">green</span> = money in (credit),
+  dark = money out (debit). The <strong>Match</strong> column names the partner, or why a leg is unpaired.
+</p>
+{% endif %}
+{% endblock %}

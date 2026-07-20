@@ -6,7 +6,8 @@
 <div style="display:flex; gap:1rem; align-items:center; margin-bottom:1rem;">
   <span class="muted" style="font-size:.82rem;">Show:</span>
   {% for w, label in [("13","13 months"), ("25","25 months"), ("all","all " ~ n_all)] %}
-    <a class="btn {% if window == w %}primary{% endif %}" href="/monthly?window={{ w }}">{{ label }}</a>
+    <a class="btn {% if window == w %}primary{% endif %}"
+       href="/monthly?window={{ w }}&sort={{ sort }}&dir={{ dir }}">{{ label }}</a>
   {% endfor %}
 </div>
 
@@ -27,7 +28,20 @@
 <table class="pivot">
   <thead>
     <tr>
-      <th class="cat">Category</th>
+      {# Category header cycles: spend order → category ▲ → category ▼ → spend order. #}
+      {% set cat_active = (sort == "category") %}
+      {% if not cat_active %}
+        {% set cat_url = "sort=category&dir=asc" %}{% set cat_arrow = "" %}
+      {% elif dir == "asc" %}
+        {% set cat_url = "sort=category&dir=desc" %}{% set cat_arrow = " ▲" %}
+      {% else %}
+        {% set cat_url = "sort=total" %}{% set cat_arrow = " ▼" %}
+      {% endif %}
+      <th class="cat">
+        <a href="/monthly?window={{ window }}&{{ cat_url }}"
+           style="color:inherit; text-decoration:none;{% if cat_active %} font-weight:700;{% endif %}"
+           title="Sort by category (cycles to spend order)">Category{{ cat_arrow }}</a>
+      </th>
       {% for m in months %}<th class="num">{{ m }}</th>{% endfor %}
       <th class="num">Avg/mo</th>
       <th class="num">Budget</th>

@@ -163,17 +163,36 @@ def confirm_bulk(ids: list[int], mode: str, category_id: int | None,
     )
 
 
-def review_queue(limit: int = 50, offset: int = 0) -> list[sqlite3.Row]:
-    """Unconfirmed transactions, most-uncertain first (active learning):
-    gate2 before gate1, then lowest confidence, then newest."""
+# Sortable columns on the Review page. Same allowlist discipline as SORT_COLUMNS;
+# "suggestion" sorts by the suggested category name (groups like suggestions together).
+REVIEW_SORT_COLUMNS = {
+    "date": "t.date",
+    "account": "t.account",
+    "description": "t.raw_description",
+    "amount": "t.amount",
+    "suggestion": "c.name",
+}
+# Default (no column chosen): most-uncertain-first for active learning —
+# gate2 before gate1, then lowest confidence, then newest.
+_REVIEW_DEFAULT_ORDER = ("ORDER BY (t.suggestion_source = 'gate2') DESC, "
+                         "COALESCE(t.confidence, 0) ASC, t.date DESC")
+
+
+def review_queue(limit: int = 50, offset: int = 0,
+                 sort: str = "", direction: str = "asc") -> list[sqlite3.Row]:
+    """Unconfirmed transactions. Default order is most-uncertain-first; passing a
+    column from REVIEW_SORT_COLUMNS overrides it with that column asc/desc."""
+    if sort in REVIEW_SORT_COLUMNS:
+        dir_sql = "ASC" if str(direction).lower() == "asc" else "DESC"
+        order = f"ORDER BY {REVIEW_SORT_COLUMNS[sort]} {dir_sql}, t.id DESC"
+    else:
+        order = _REVIEW_DEFAULT_ORDER
     return query(
-        """SELECT t.*, c.name AS suggested_name
+        f"""SELECT t.*, c.name AS suggested_name
            FROM transactions t
            LEFT JOIN categories c ON c.id = t.suggested_category_id
            WHERE t.category_id IS NULL
-           ORDER BY (t.suggestion_source = 'gate2') DESC,
-                    COALESCE(t.confidence, 0) ASC,
-                    t.date DESC
+           {order}
            LIMIT ? OFFSET ?""",
         (limit, offset),
     )
@@ -186,7 +205,7 @@ def queue_count() -> int:
 # --- transactions search (Transactions page + monthly drill-down) ----------
 def _search_where(f: dict) -> tuple[str, list]:
     """Build a parameterised WHERE clause from filter dict. Empty/absent keys are
-    ignored. Keys: q, account, category_id, date_from, date_to, status, source."""
+    ignored. Keys: q, account, category_id, month, date_from, date_to, status, source."""
     clauses: list[str] = []
     params: list = []
     if f.get("q"):
@@ -196,6 +215,8 @@ def _search_where(f: dict) -> tuple[str, list]:
         clauses.append("t.account = ?"); params.append(f["account"])
     if f.get("category_id"):
         clauses.append("t.category_id = ?"); params.append(int(f["category_id"]))
+    if f.get("month"):
+        clauses.append("substr(t.date, 1, 7) = ?"); params.append(f["month"])
     if f.get("date_from"):
         clauses.append("t.date >= ?"); params.append(f["date_from"])
     if f.get("date_to"):
@@ -211,7 +232,28 @@ def _search_where(f: dict) -> tuple[str, list]:
     return where, params
 
 
-def search_transactions(f: dict, limit: int = 100, offset: int = 0) -> list[sqlite3.Row]:
+# Sortable columns on the Transactions page. Maps a UI sort key to a safe SQL
+# expression — never interpolate a user-supplied column name directly.
+SORT_COLUMNS = {
+    "date": "t.date",
+    "account": "t.account",
+    "description": "t.raw_description",
+    "amount": "t.amount",
+    "status": "(t.category_id IS NULL)",   # 0 = confirmed, 1 = pending
+    "category": "cc.name",
+}
+DEFAULT_SORT = ("date", "desc")
+
+
+def _order_by(sort: str, direction: str) -> str:
+    """Validated ORDER BY clause: allowlisted column + asc/desc, stable id tiebreak."""
+    col = SORT_COLUMNS.get(sort, SORT_COLUMNS[DEFAULT_SORT[0]])
+    dir_sql = "ASC" if str(direction).lower() == "asc" else "DESC"
+    return f"ORDER BY {col} {dir_sql}, t.id DESC"
+
+
+def search_transactions(f: dict, sort: str = "date", direction: str = "desc",
+                        limit: int = 100, offset: int = 0) -> list[sqlite3.Row]:
     where, params = _search_where(f)
     return query(
         f"""SELECT t.*, cs.name AS suggested_name, cc.name AS confirmed_name
@@ -219,7 +261,7 @@ def search_transactions(f: dict, limit: int = 100, offset: int = 0) -> list[sqli
             LEFT JOIN categories cs ON cs.id = t.suggested_category_id
             LEFT JOIN categories cc ON cc.id = t.category_id
             {where}
-            ORDER BY t.date DESC, t.id DESC
+            {_order_by(sort, direction)}
             LIMIT ? OFFSET ?""",
         params + [limit, offset],
     )
@@ -228,6 +270,57 @@ def search_transactions(f: dict, limit: int = 100, offset: int = 0) -> list[sqli
 def count_transactions(f: dict) -> int:
     where, params = _search_where(f)
     return query_one(f"SELECT COUNT(*) AS n FROM transactions t {where}", params)["n"]
+
+
+def transaction_months() -> list[str]:
+    """Distinct YYYY-MM present across all transactions, most recent first —
+    populates the Transactions page month filter."""
+    return [r["ym"] for r in query(
+        "SELECT DISTINCT substr(date, 1, 7) AS ym FROM transactions ORDER BY ym DESC")]
+
+
+# --- recon / transfer reconciliation ---------------------------------------
+# Category 25 ("Recon / Transfer") neutralises transfers between accounts: every
+# leg should have an opposite-sign, equal-magnitude partner. See recon_match.py.
+RECON_CATEGORY_ID = 25
+
+
+def recon_rows() -> list[sqlite3.Row]:
+    """All confirmed Recon/Transfer transactions, for pairing across the full
+    history (partners can straddle a month boundary)."""
+    return query(
+        """SELECT id, date, account, amount, raw_description
+           FROM transactions
+           WHERE category_id = ?
+           ORDER BY date, id""",
+        (RECON_CATEGORY_ID,),
+    )
+
+
+def recon_months() -> list[str]:
+    """Distinct YYYY-MM present in Recon/Transfer, oldest first."""
+    return [r["ym"] for r in query(
+        """SELECT DISTINCT substr(date, 1, 7) AS ym
+           FROM transactions WHERE category_id = ? ORDER BY ym""",
+        (RECON_CATEGORY_ID,),
+    )]
+
+
+def recon_candidates(amount: float, date_from: str, date_to: str) -> list[sqlite3.Row]:
+    """Possible missing partners for a lonely Recon leg: transactions NOT already
+    in Recon/Transfer whose amount is the exact opposite magnitude (≈ -amount) and
+    whose date falls within the window. Includes pending rows (category_id NULL)."""
+    return query(
+        """SELECT t.id, t.date, t.account, t.amount, t.raw_description,
+                  t.category_id, cc.name AS category_name, t.suggestion_source
+           FROM transactions t
+           LEFT JOIN categories cc ON cc.id = t.category_id
+           WHERE (t.category_id IS NULL OR t.category_id != ?)
+             AND ABS(t.amount + ?) < 0.005
+             AND substr(t.date, 1, 10) BETWEEN ? AND ?
+           ORDER BY t.date, t.id""",
+        (RECON_CATEGORY_ID, amount, date_from, date_to),
+    )
 
 
 def monthly_pivot() -> tuple[list[str], list[dict]]:

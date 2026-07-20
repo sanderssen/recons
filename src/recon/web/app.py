@@ -16,7 +16,7 @@ from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
-from recon.web import auth, charts, config, db
+from recon.web import auth, charts, config, db, recon_match
 from recon.web.ingest import ingest
 from recon.web.service import Suggester
 
@@ -114,19 +114,22 @@ def _set_session(resp: Response, email: str) -> None:
 
 # --- review queue ----------------------------------------------------------
 @app.get("/", response_class=HTMLResponse)
-def review(request: Request, page: int = 0):
+def review(request: Request, page: int = 0, sort: str = "", dir: str = "asc"):
     user = _require_user(request)
     if not user:
         return _login_redirect()
+    if sort not in db.REVIEW_SORT_COLUMNS:
+        sort = ""  # default = most-uncertain-first
+    dir = "asc" if str(dir).lower() == "asc" else "desc"
     per_page = 50
-    rows = db.review_queue(limit=per_page, offset=page * per_page)
+    rows = db.review_queue(limit=per_page, offset=page * per_page, sort=sort, direction=dir)
     return templates.TemplateResponse(
         request, "review.html",
         {
             "user": user, "rows": rows, "page": page,
             "per_page": per_page, "categories": db.category_rows(),
             "discretionary": db.discretionary_ids(), "stats": db.stats(),
-            "queue_count": db.queue_count(),
+            "queue_count": db.queue_count(), "sort": sort, "dir": dir,
         },
     )
 
@@ -200,7 +203,7 @@ async def upload_submit(request: Request, account: str = Form(...), file: Upload
 
 # --- monthly view ----------------------------------------------------------
 @app.get("/monthly", response_class=HTMLResponse)
-def monthly(request: Request, window: str = "13"):
+def monthly(request: Request, window: str = "13", sort: str = "total", dir: str = "asc"):
     user = _require_user(request)
     if not user:
         return _login_redirect()
@@ -222,7 +225,14 @@ def monthly(request: Request, window: str = "13"):
         if not any(m in r["by_month"] for m in months):
             continue
         view_rows.append({**r, "total": total, "avg": total / len(months) if months else 0.0})
-    view_rows.sort(key=lambda x: x["total"])  # biggest spend (most negative) first
+    # Default: biggest spend (most negative total) first. The Category header toggles
+    # to category-index order (asc/desc).
+    dir = "asc" if str(dir).lower() == "asc" else "desc"
+    if sort == "category":
+        view_rows.sort(key=lambda x: x["category_id"], reverse=(dir == "desc"))
+    else:
+        sort = "total"
+        view_rows.sort(key=lambda x: x["total"])
 
     col_totals = {m: sum(r["by_month"].get(m, 0.0) for r in view_rows) for m in months}
     grand_total = sum(col_totals.values())
@@ -233,7 +243,125 @@ def monthly(request: Request, window: str = "13"):
         request, "monthly.html",
         {"user": user, "months": months, "rows": view_rows, "col_totals": col_totals,
          "grand_total": grand_total, "heat_max": heat_max, "window": window,
-         "n_all": len(months_all), "budgets": db.budgets()},
+         "n_all": len(months_all), "budgets": db.budgets(),
+         "sort": sort, "dir": dir},
+    )
+
+
+# --- recon / transfer reconciliation ---------------------------------------
+# Sort keys for the month's Recon table (client's manual method: sort by abs value
+# so equal magnitudes sit adjacent and pairs are obvious). Keyed to display fields.
+def _bond_residual(month_rows: list[dict]) -> dict:
+    """The mortgage residual = bond DEBIT ORDER + INTEREST (signed sum). This is what
+    Recon is *expected* to net to once every transfer pair cancels out. Identified by
+    description within the one account that carries both legs (the bond) — largest
+    magnitude first, so the mortgage wins if smaller look-alikes exist. Returns
+    {debit, interest, expected} with None when the month has no such pair tagged."""
+    def up(r): return (r["raw_description"] or "").upper()
+    interest = sorted((r for r in month_rows if "INTEREST" in up(r)),
+                      key=lambda r: -abs(r["amount"] or 0.0))
+    debit = [r for r in month_rows if "DEBIT ORDER" in up(r)]
+    for il in interest:
+        cand = [d for d in debit if d["account"] == il["account"]]
+        if cand:
+            dl = max(cand, key=lambda r: abs(r["amount"] or 0.0))
+            return {"debit": dl, "interest": il,
+                    "expected": (dl["amount"] or 0.0) + (il["amount"] or 0.0)}
+    return {"debit": None, "interest": None, "expected": None}
+
+
+_STATE_RANK = {"missing": 0, "unmatched": 1, "intended": 2, "paired": 3}
+_RECON_SORT = {
+    "date": lambda r: r["date"],
+    "account": lambda r: r["account"],
+    "description": lambda r: r["raw_description"],
+    "amount": lambda r: r["amount"],
+    "abs": lambda r: r["abs"],
+    "status": lambda r: (_STATE_RANK[r["state"]], r["abs"]),  # problems first, by size
+}
+
+
+@app.get("/recon", response_class=HTMLResponse)
+def recon(request: Request, month: str = "", sort: str = "abs", dir: str = "desc"):
+    """Reconcile the Recon/Transfer category for one month: pair opposite-sign,
+    equal-magnitude legs; surface the unpaired ('lonely') ones with candidate
+    partners from other categories to re-tag."""
+    user = _require_user(request)
+    if not user:
+        return _login_redirect()
+
+    all_months = db.recon_months()
+    if not all_months:
+        return templates.TemplateResponse(
+            request, "recon.html",
+            {"user": user, "months": [], "month": "", "rows": [], "lonely": [],
+             "queue_count": db.queue_count()},
+        )
+    if month not in all_months:
+        month = all_months[-1]
+    idx = all_months.index(month)
+    prev_month = all_months[idx - 1] if idx > 0 else ""
+    next_month = all_months[idx + 1] if idx < len(all_months) - 1 else ""
+
+    # Pair across the whole history (a partner can fall in an adjacent month),
+    # then show only the selected month's legs.
+    all_recon = db.recon_rows()
+    partner = recon_match.pair_transfers(all_recon)
+    month_rows = [dict(r) for r in all_recon if r["date"][:7] == month]
+
+    # Classify each leg. Paired = its partner is already in Recon. Otherwise its
+    # state depends on what opposite-magnitude candidates exist within ±3 days:
+    #   missing   — an unreviewed (pending) candidate exists → a real transfer leg
+    #               that likely just wasn't tagged into Recon yet. Actionable.
+    #   intended  — the only candidates are already booked in a real category
+    #               (mortgage-style, e.g. the JCA mortgage expense): this leg is
+    #               the intended residual, NOT an error. Booked candidates stay
+    #               movable, but with a warning (moving removes them from Monthly).
+    #   unmatched — no opposite-magnitude candidate at all (e.g. the bond interest);
+    #               shown neutrally, no suggestion.
+    disp = []
+    for r in month_rows:
+        p = partner.get(r["id"])
+        row = {**r, "abs": abs(r["amount"] or 0.0), "matched": p is not None,
+               "partner": p, "pending": [], "booked": []}
+        if p is None:
+            lo, hi = recon_match.window_bounds(r["date"])
+            cands = [dict(c) for c in db.recon_candidates(r["amount"], lo, hi)]
+            row["pending"] = [c for c in cands if c["category_id"] is None]
+            row["booked"] = [c for c in cands if c["category_id"] is not None]
+            row["state"] = ("missing" if row["pending"]
+                            else "intended" if row["booked"] else "unmatched")
+        else:
+            row["state"] = "paired"
+        disp.append(row)
+
+    key = _RECON_SORT.get(sort, _RECON_SORT["abs"])
+    if sort not in _RECON_SORT:
+        sort = "abs"
+    dir = "asc" if str(dir).lower() == "asc" else "desc"
+    disp.sort(key=key, reverse=(dir == "desc"))
+
+    # Unpaired legs for the review section, most-actionable first (missing → then
+    # unmatched → intended residual last), largest amounts first within each.
+    lonely = sorted((r for r in disp if not r["matched"]),
+                    key=lambda r: (_STATE_RANK[r["state"]], -r["abs"]))
+
+    net = sum(r["amount"] or 0.0 for r in month_rows)
+    bond = _bond_residual(month_rows)
+    counts = {"paired": 0, "missing": 0, "intended": 0, "unmatched": 0}
+    for r in disp:
+        counts[r["state"]] += 1
+    return templates.TemplateResponse(
+        request, "recon.html",
+        {
+            "user": user, "months": all_months, "month": month,
+            "prev_month": prev_month, "next_month": next_month,
+            "rows": disp, "lonely": lonely, "net": net, "bond": bond,
+            "counts": counts,
+            "categories": db.category_rows(), "discretionary": db.discretionary_ids(),
+            "recon_cat": db.RECON_CATEGORY_ID,
+            "sort": sort, "dir": dir, "queue_count": db.queue_count(),
+        },
     )
 
 
@@ -316,24 +444,35 @@ def charts_dashboard(request: Request, window: str = "24"):
 # --- transactions (searchable list; also the monthly drill-down target) ----
 @app.get("/transactions", response_class=HTMLResponse)
 def transactions(request: Request, q: str = "", account: str = "",
-                 category_id: str = "", date_from: str = "", date_to: str = "",
-                 status: str = "all", source: str = "", page: int = 0):
+                 category_id: str = "", month: str = "", date_from: str = "",
+                 date_to: str = "", status: str = "all", source: str = "", page: int = 0,
+                 sort: str = "date", dir: str = "desc"):
     user = _require_user(request)
     if not user:
         return _login_redirect()
-    f = {"q": q, "account": account, "category_id": category_id,
+    f = {"q": q, "account": account, "category_id": category_id, "month": month,
          "date_from": date_from, "date_to": date_to, "status": status, "source": source}
+    # Normalise sort against the allowlist so the header state matches the actual order.
+    if sort not in db.SORT_COLUMNS:
+        sort, dir = db.DEFAULT_SORT
+    dir = "asc" if str(dir).lower() == "asc" else "desc"
     per_page = 100
-    rows = db.search_transactions(f, limit=per_page, offset=page * per_page)
+    rows = db.search_transactions(f, sort=sort, direction=dir,
+                                  limit=per_page, offset=page * per_page)
     total = db.count_transactions(f)
-    # Query string of the active filters (no page) — for pagination + confirm's `next`.
-    qs = urlencode({k: v for k, v in f.items() if v and not (k == "status" and v == "all")})
+    active = {k: v for k, v in f.items() if v and not (k == "status" and v == "all")}
+    # ``qs`` carries filters + current sort (for pagination + confirm's ``next``);
+    # ``filter_qs`` is filters only, so column headers can set their own sort/dir.
+    qs = urlencode({**active, "sort": sort, "dir": dir})
+    filter_qs = urlencode(active)
     return templates.TemplateResponse(
         request, "transactions.html",
         {
             "user": user, "rows": rows, "total": total, "page": page,
-            "per_page": per_page, "filters": f, "qs": qs,
+            "per_page": per_page, "filters": f, "qs": qs, "filter_qs": filter_qs,
+            "sort": sort, "dir": dir,
             "categories": db.category_rows(), "discretionary": db.discretionary_ids(),
-            "accounts": db.accounts(), "queue_count": db.queue_count(),
+            "accounts": db.accounts(), "months": db.transaction_months(),
+            "queue_count": db.queue_count(),
         },
     )
